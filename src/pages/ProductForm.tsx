@@ -9,7 +9,7 @@ import { ALL_CATEGORIES, asVariants, formatMoney, fromPrice, imgSrc, safeUrl, SH
 import { supabase } from '../lib/supabase'
 import { storeImage, syncFromGelato } from '../lib/upload'
 import { AdminTitle } from './AdminLayout'
-import { Toggle, useMargin } from './AdminProducts'
+import { deleteQuestion, Toggle, useMargin } from './AdminProducts'
 
 type Row = Tables<'products'>
 type Colour = { color: string; hex: string; images: string[] }
@@ -125,7 +125,7 @@ export function ProductForm() {
   }
 
   const remove = async () => {
-    if (!row || !confirm(`Delete "${row.title}" for good?\n\nIts reviews are deleted too. Past orders keep their copy of the item.`)) return
+    if (!row || !confirm(deleteQuestion(row))) return
     const { error } = await supabase.from('products').delete().eq('id', row.id)
     if (error) return setError(error.message)
     navigate('/products')
@@ -225,7 +225,7 @@ export function ProductForm() {
             </details>
           )}
 
-          {row && !gelato && (
+          {row && (
             <button type="button" onClick={remove} className="btn-ghost w-full text-red-700"><Trash2 className="size-4" aria-hidden /> Delete this product</button>
           )}
         </div>

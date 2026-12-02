@@ -71,7 +71,7 @@ export function AdminProducts() {
   }
 
   const remove = async (p: Row) => {
-    if (!confirm(`Delete "${p.title}" for good?\n\nIts reviews are deleted too. Past orders keep their copy of the item.`)) return
+    if (!confirm(deleteQuestion(p))) return
     const { error } = await supabase.from('products').delete().eq('id', p.id)
     if (error) return say(error.message, true)
     setRows((r) => r?.filter((x) => x.id !== p.id) ?? null)
@@ -203,8 +203,7 @@ export function AdminProducts() {
                       <span className="flex items-center gap-2"><Toggle on={p.is_active} label={`Show ${p.title} in shop`} onChange={(v) => void patch([p.id], { is_active: v }, v ? 'Now in the shop' : 'Hidden from the shop')} /><span className="text-sm text-muted md:hidden">In shop</span></span>
                       <div className="ml-auto flex items-center gap-1.5">
                         <Link to={`/products/${p.id}`} className="btn-ghost min-h-10 px-3"><Pencil className="size-4" aria-hidden /> Edit</Link>
-                        {/* a deleted Gelato product would come back with the next sync: hide it instead */}
-                        {!gelato && <button type="button" onClick={() => remove(p)} className="rounded-lg p-2.5 text-red-700 hover:bg-red-50" aria-label={`Delete ${p.title}`}><Trash2 className="size-4" aria-hidden /></button>}
+                        <button type="button" onClick={() => remove(p)} className="rounded-lg p-2.5 text-red-700 hover:bg-red-50" aria-label={`Delete ${p.title}`}><Trash2 className="size-4" aria-hidden /></button>
                       </div>
                     </div>
                     {p.is_new && (
@@ -224,6 +223,11 @@ export function AdminProducts() {
     </>
   )
 }
+
+/** A Gelato product still in Gelato comes back with the next sync (every 5 minutes), so say so. */
+export const deleteQuestion = (p: Pick<Row, 'title' | 'source'>) =>
+  `Delete "${p.title}" for good?\n\nIts reviews are deleted too. Past orders keep their copy of the item.`
+  + (p.source === 'gelato' ? '\n\nDelete it in Gelato first. If it is still in Gelato, it comes back within 5 minutes.' : '')
 
 export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
