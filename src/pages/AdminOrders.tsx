@@ -1,16 +1,17 @@
-import { ChevronLeft, RefreshCw } from 'lucide-react'
+import { ChevronLeft, Clock, RefreshCw } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { Alert, Field, Spinner, useTitle } from '../components/ui'
 import type { Tables } from '../lib/database.types'
-import { ALL_STATUSES, asItems, formatDate, formatMoney, imgSrc, STATUS_LABEL } from '../lib/shop'
+import { ALL_STATUSES, asItems, formatDate, formatMoment, heldUntil, imgSrc, orderMoney, parseTime, STATUS_LABEL } from '../lib/shop'
+import { formatLeft, useServerNow } from '../lib/serverTime'
 import { functionError, supabase } from '../lib/supabase'
 import { StatusBadge, TestBadge } from '../components/orders'
 import { AdminTitle } from './AdminLayout'
 
 type Order = Tables<'orders'>
 const PAGE = 50
-const FILTERS: Record<string, string> = { all: 'All', active: 'In production', problem: 'Needs attention', ...STATUS_LABEL }
+const FILTERS: Record<string, string> = { all: 'All', held: 'Waiting to go to Gelato', active: 'In production', problem: 'Needs attention', ...STATUS_LABEL }
 
 export function AdminOrders() {
   useTitle('Orders')
@@ -21,10 +22,12 @@ export function AdminOrders() {
   const [rows, setRows] = useState<Order[] | null>(null)
   const [total, setTotal] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const now = useServerNow(30_000) // "in 1h 42m" follows the server's clock
 
   useEffect(() => {
     let query = supabase.from('orders').select('*', { count: 'exact' }).order('created_at', { ascending: false })
-    if (status === 'active') query = query.in('status', ['paid', 'processing', 'printing'])
+    if (status === 'held') query = query.eq('status', 'paid').eq('is_test', false).is('gelato_order_id', null)
+    else if (status === 'active') query = query.in('status', ['paid', 'processing', 'printing'])
     else if (status === 'problem') query = query.not('fulfillment_error', 'is', null).neq('status', 'pending')
     else if (status !== 'all') query = query.eq('status', status)
     else query = query.neq('status', 'pending')
@@ -43,7 +46,7 @@ export function AdminOrders() {
 
   return (
     <>
-      <AdminTitle title="Orders" sub="Paid orders go to Gelato for printing by themselves. Your own products you post yourself." />
+      <AdminTitle title="Orders" sub="Paid orders are held for the customer's cancel window, then go to Gelato for printing by themselves. Your own products you post yourself." />
       <div className="mb-4 flex flex-col gap-3 sm:flex-row">
         <label className="sm:w-60"><span className="sr-only">Status</span>
           <select className="input" value={status} onChange={(e) => { setPage(0); setParams(e.target.value === 'all' ? {} : { status: e.target.value }) }}>
@@ -57,9 +60,9 @@ export function AdminOrders() {
       {error && <Alert>{error}</Alert>}
       {!rows ? <Spinner /> : rows.length === 0 ? <p className="card p-8 text-center text-muted">No orders match.</p> : (
         <div className="card overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
+          <table className="w-full min-w-[860px] text-left text-sm">
             <thead className="border-b border-sand text-xs uppercase tracking-wide text-muted">
-              <tr><th className="p-3">Order</th><th className="p-3">Date</th><th className="p-3">Customer</th><th className="p-3">Items</th><th className="p-3">Status</th><th className="p-3 text-right">Total</th></tr>
+              <tr><th className="p-3">Order</th><th className="p-3">Date</th><th className="p-3">Customer</th><th className="p-3">Items</th><th className="p-3">Status</th><th className="p-3">Goes to Gelato</th><th className="p-3 text-right">Total</th></tr>
             </thead>
             <tbody className="divide-y divide-sand">
               {rows.map((o) => (
@@ -70,7 +73,8 @@ export function AdminOrders() {
                   <td className="max-w-56 truncate p-3">{o.email ?? <span className="text-muted">deleted account</span>}</td>
                   <td className="p-3">{asItems(o.items).reduce((n, i) => n + i.quantity, 0)}</td>
                   <td className="p-3"><div className="flex flex-wrap gap-1"><StatusBadge status={o.status} />{o.is_test && <TestBadge />}</div></td>
-                  <td className="p-3 text-right font-bold tabular-nums">{formatMoney(o.total_amount)}</td>
+                  <td className="p-3 whitespace-nowrap text-xs"><GelatoTime order={o} now={now} /></td>
+                  <td className="p-3 text-right font-bold tabular-nums">{orderMoney(o.total_amount, o.currency)}</td>
                 </tr>
               ))}
             </tbody>
@@ -90,6 +94,46 @@ export function AdminOrders() {
   )
 }
 
+/** When an order goes (or went) to Gelato, in the admin's own time zone. */
+function GelatoTime({ order, now }: { order: Order; now: number | null }) {
+  const at = heldUntil(order)
+  if (order.gelato_order_id) return <span className="text-muted">Placed</span>
+  if (at == null) return <span className="text-muted">–</span>
+  const late = now != null && at <= now
+  return (
+    <span title={`Cancel window ${late ? 'ended' : 'ends'} at this time`}>
+      <span className="font-semibold text-olive">{formatMoment(at)}</span><br />
+      <span className="text-muted">{now == null ? '' : late ? 'sending now' : `in ${formatLeft(at - now).replace(/ \d+s$/, '')}`}</span>
+    </span>
+  )
+}
+
+/** The customer's cancel window: when the order goes to Gelato, how long is left, and what happened if they cancelled. */
+function CancelCard({ order, now }: { order: Order; now: number | null }) {
+  const at = heldUntil(order)
+  if (order.status === 'cancelled') {
+    const refunded = order.fulfillment_status === 'cancelled and refunded' || !!order.stripe_refund_id
+    return (
+      <section className="card space-y-1 p-5 text-sm">
+        <h2 className="text-xl">Cancelled by customer</h2>
+        {order.cancelled_at && <p>{formatMoment(parseTime(order.cancelled_at))}</p>}
+        <p className={refunded ? 'text-olive' : 'font-bold text-red-800'}>{refunded ? `Refunded in full (${orderMoney(order.total_amount, order.currency)}). It was never sent to Gelato.` : 'Refund not confirmed yet: check this payment in Stripe and refund it if needed.'}</p>
+      </section>
+    )
+  }
+  if (at == null) return null
+  const open = now != null && at > now
+  return (
+    <section className="card space-y-2 p-5 text-sm" aria-label="Cancel window">
+      <h2 className="flex items-center gap-2 text-xl"><Clock className="size-5" aria-hidden /> {open ? 'Cancel window open' : 'Cancel window ended'}</h2>
+      <p>{open ? 'The customer can still cancel this order for a full refund. It goes to Gelato at:' : 'Goes to Gelato (the sender checks every minute) at:'}</p>
+      <p className="text-lg font-extrabold text-olive">{formatMoment(at)}</p>
+      {now != null && open && <p className="text-2xl font-extrabold tabular-nums text-olive">{formatLeft(at - now)} <span className="text-sm font-normal text-muted">left</span></p>}
+      <p className="text-xs text-muted">Times are in your own time zone. To cancel it for the customer, refund the payment in Stripe: the order then shows as Refunded and is never sent.</p>
+    </section>
+  )
+}
+
 type Note = Tables<'order_notes'>
 
 export function AdminOrderDetail() {
@@ -105,6 +149,7 @@ export function AdminOrderDetail() {
 
   const [tick, setTick] = useState(0)
   const load = () => setTick((t) => t + 1)
+  const now = useServerNow(1000) // the countdown follows the server's clock, not this computer's
 
   useEffect(() => {
     let active = true
@@ -140,16 +185,26 @@ export function AdminOrderDetail() {
     load()
   }
 
-  const sync = async () => {
+  const sync = async (force = false) => {
     setSyncing(true)
     setMsg(null)
-    const { data, error } = await supabase.functions.invoke<{ message: string }>('sync-order-status', { body: { order_id: order.id } })
+    const { data, error } = await supabase.functions.invoke<{ message: string }>('sync-order-status', { body: { order_id: order.id, ...(force && { force: true }) } })
     setSyncing(false)
     setMsg(error ? { tone: 'error', text: await functionError(error) } : { tone: 'success', text: data?.message ?? 'Synced.' })
     load()
   }
 
   const items = asItems(order.items)
+  const money = (n: number | string | null) => orderMoney(n, order.currency)
+  const placeAt = heldUntil(order)
+  const windowOpen = placeAt != null && now != null && placeAt > now // the customer can still cancel
+  // sending early ends the customer's chance to cancel, so it is a separate, confirmed action
+  const send = () => {
+    if (windowOpen && !confirm(`Send this order to Gelato now?
+
+The customer can cancel until ${formatMoment(placeAt)}. Sending now ends that, and they will no longer be able to cancel or get an automatic refund.`)) return
+    void sync(windowOpen)
+  }
   const addr = (order.shipping_address ?? {}) as Record<string, string | undefined>
 
   return (
@@ -157,9 +212,9 @@ export function AdminOrderDetail() {
       <Link to="/orders" className="mb-4 inline-flex items-center gap-1 text-sm font-bold text-olive hover:underline"><ChevronLeft className="size-4" aria-hidden /> Orders</Link>
       {order.is_test && <div className="mb-4"><Alert tone="info">This is a <strong>test order</strong> placed while checkout was in test mode. No payment was taken and it is never sent to Gelato. You can still change its status to preview what customers see.</Alert></div>}
       <AdminTitle title={`Order #${order.id.slice(0, 8).toUpperCase()}`}>
-        <button type="button" onClick={sync} disabled={syncing || order.status === 'pending'} className="btn-dark py-2">
+        <button type="button" onClick={send} disabled={syncing || order.status === 'pending' || order.status === 'cancelled'} className="btn-dark py-2">
           <RefreshCw className={`size-4 ${syncing ? 'animate-spin' : ''}`} aria-hidden />
-          {order.gelato_order_id ? 'Sync from Gelato' : 'Send to Gelato'}
+          {order.gelato_order_id ? 'Sync from Gelato' : windowOpen ? 'Send now (skip cancel window)' : 'Send to Gelato'}
         </button>
       </AdminTitle>
       {msg && <div className="mb-4"><Alert tone={msg.tone}>{msg.text}</Alert></div>}
@@ -177,17 +232,18 @@ export function AdminOrderDetail() {
                     <div className="size-14 shrink-0 overflow-hidden rounded bg-cream-2">{img && <img src={img} alt="" className="size-full object-cover" />}</div>
                     <div className="min-w-0 flex-1">
                       <Link to={`/products/${it.product_id}`} className="font-bold text-olive hover:underline">{it.title}</Link>
-                      <p className="text-xs text-muted">{[it.color, it.size].filter(Boolean).join(' · ')} · Qty {it.quantity} × {formatMoney(it.unit_price)}</p>
+                      <p className="text-xs text-muted">{[it.color, it.size].filter(Boolean).join(' · ')} · Qty {it.quantity} × {money(it.unit_price)}</p>
                     </div>
-                    <p className="font-bold tabular-nums">{formatMoney(it.unit_price * it.quantity)}</p>
+                    <p className="font-bold tabular-nums">{money(Math.round(it.unit_price * it.quantity * 100) / 100)}</p>
                   </li>
                 )
               })}
             </ul>
             <dl className="space-y-1 border-t border-sand p-5 text-sm">
-              <div className="flex justify-between"><dt>Subtotal</dt><dd>{formatMoney(order.subtotal)}</dd></div>
-              <div className="flex justify-between"><dt>Shipping</dt><dd>{formatMoney(order.shipping_amount)}</dd></div>
-              <div className="flex justify-between text-base font-extrabold"><dt>Total</dt><dd>{formatMoney(order.total_amount)}</dd></div>
+              <div className="flex justify-between"><dt>Subtotal</dt><dd>{money(order.subtotal)}</dd></div>
+              <div className="flex justify-between"><dt>Shipping</dt><dd>{money(order.shipping_amount)}</dd></div>
+              <div className="flex justify-between text-base font-extrabold"><dt>Total</dt><dd>{money(order.total_amount)}</dd></div>
+              {order.currency.toLowerCase() !== 'usd' && <p className="pt-1 text-xs text-muted">Paid in {order.currency.toUpperCase()}. Revenue on the Home page counts it at {Number(order.fx_rate).toFixed(4)} USD per {order.currency.toUpperCase()} (the rate when it was ordered).</p>}
             </dl>
           </section>
 
@@ -213,6 +269,7 @@ export function AdminOrderDetail() {
         </div>
 
         <div className="space-y-6">
+          <CancelCard order={order} now={now} />
           <form onSubmit={save} className="card space-y-4 p-5">
             <h2 className="text-xl">Status</h2>
             <Field label="Order status">
@@ -237,9 +294,13 @@ export function AdminOrderDetail() {
 
           <section className="card space-y-2 p-5 text-sm">
             <h2 className="text-xl">References</h2>
-            <p>Placed: {new Date(order.created_at).toLocaleString()}</p>
+            <p>Created: {new Date(order.created_at).toLocaleString()}</p>
+            {order.paid_at && <p>Paid: {new Date(order.paid_at).toLocaleString()}</p>}
+            {order.place_at && !order.is_test && <p>{order.gelato_order_id ? 'Went to Gelato' : 'Goes to Gelato'}: {formatMoment(parseTime(order.place_at))}</p>}
+            {order.cancelled_at && <p>Cancelled: {formatMoment(parseTime(order.cancelled_at))}</p>}
             <p className="break-all">Gelato: <strong>{order.gelato_order_id ?? '—'}</strong>{order.fulfillment_status && ` (${order.fulfillment_status})`}</p>
             <p className="break-all">Stripe: {order.stripe_payment_intent_id ?? '—'}</p>
+            {order.stripe_refund_id && <p className="break-all">Refund: {order.stripe_refund_id}</p>}
           </section>
         </div>
       </div>

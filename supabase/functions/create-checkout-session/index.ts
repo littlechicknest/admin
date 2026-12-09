@@ -1,8 +1,10 @@
 // Creates a pending order priced from the database (never from the browser) and a Stripe Checkout Session.
-import type { Sku } from '../_shared/catalog.ts'
-import { isOutOfStock } from '../_shared/gelato.ts'
+// The shopper pays in the currency they were shown (USD, GBP or EUR): prices are stored in USD and converted here, once per
+// unit price and once for delivery, with the rate saved by sync-products (the same one the shop displays).
+import { isOutOfStock, type Sku } from '../_shared/gelato.ts'
+import { cents, convert, goodRate, isCurrency, round2 } from '../_shared/money.ts'
 import { isLiveKey, stripe, STRIPE_KEY, webhookSecret } from '../_shared/stripe.ts'
-import { admin, cors, fail, getUser, json, round2, SITE_URL, skuPrice } from '../_shared/util.ts'
+import { admin, cors, fail, getUser, json, SITE_URL, skuPrice } from '../_shared/util.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // shortcut: fixed list of destinations; extend when Gelato shipping to more countries is confirmed
@@ -37,6 +39,14 @@ function parseAddress(body: unknown): Address | null {
   return out
 }
 
+/** Shown next to Stripe's pay button. */
+function holdNote(minutes: number): string {
+  const wait = minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? '' : 's'}` : `${minutes} minutes`
+  return minutes > 0
+    ? `You can cancel this order for a full refund from your account for ${wait} after paying. After that it is sent to Gelato, our print and delivery partner, who print and ship it.`
+    : 'Your order is sent to Gelato, our print and delivery partner, who print and ship it.'
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors(req) })
   if (req.method !== 'POST') return fail(req, 405, 'Method not allowed')
@@ -56,13 +66,20 @@ Deno.serve(async (req) => {
   const address = parseAddress(body)
   if (!address) return fail(req, 400, 'Please complete your shipping address.')
   const method = (body as { shipping_method?: unknown })?.shipping_method === 'express' ? 'express' : 'standard'
+  const asked = String((body as { currency?: unknown })?.currency ?? 'USD').toUpperCase() // older pages send none: dollars
+  if (!isCurrency(asked)) return fail(req, 400, 'Unknown currency.')
+  const currency = asked
+  const expectedTotal = Number((body as { expected_total?: unknown })?.expected_total)
 
   const [{ data: products, error }, { data: settings }] = await Promise.all([
     admin.from('products').select('id,title,source,manual_price,skus,variants,images,is_active').in('id', [...new Set(items.map((i) => i.product_id))]),
-    admin.from('store_settings').select('global_margin_percent,checkout_mode').eq('id', 1).single(),
+    admin.from('store_settings').select('global_margin_percent,checkout_mode,usd_rates,cancel_window_minutes').eq('id', 1).single(),
   ])
   if (error || !settings) return fail(req, 500, 'Could not load products.')
   if (settings.checkout_mode !== 'live') return fail(req, 409, 'The shop is in test mode. Card payments are switched on from Admin > Settings.')
+  // USD per 1 unit of the currency the shopper pays in
+  const rate = currency === 'USD' ? 1 : Number((settings.usd_rates as Record<string, unknown> | null)?.[currency])
+  if (!goodRate(rate)) return fail(req, 409, `Prices in ${currency} are not available right now. Please switch to another currency and try again.`)
   const byId = new Map((products ?? []).map((p) => [p.id, p]))
 
   const lines = []
@@ -78,7 +95,8 @@ Deno.serve(async (req) => {
     const unit = skuPrice(p, it.color, it.size, settings.global_margin_percent)
     if (!(unit > 0)) return fail(req, 409, `${p.title} is no longer available in that option. Please remove it and try again.`)
     const image = variant?.by_option?.[it.size ?? '']?.[0] ?? variant?.images?.[0] ?? (p.images as string[])[0] ?? variants[0]?.images?.[0] ?? null
-    lines.push({ product_id: p.id, title: p.title, color: it.color, size: it.size, quantity: it.quantity, unit_price: unit, image })
+    // from here on every amount is in the shopper's currency, converted once per unit price
+    lines.push({ product_id: p.id, title: p.title, color: it.color, size: it.size, quantity: it.quantity, unit_price: convert(unit, rate), image })
   }
 
   const out = await Promise.all(lines.map((l) => {
@@ -94,11 +112,16 @@ Deno.serve(async (req) => {
   const { data: shipCost, error: shipErr } = await admin.rpc('shipping_cost', { p_country: address.country, p_items: parcelItems, p_method: method })
   if (shipErr) return fail(req, 500, 'Could not work out shipping.')
   if (shipCost == null) return fail(req, 409, 'Sorry, we do not deliver to that country yet.')
-  const shipping = round2(Number(shipCost))
+  const shipping = convert(round2(Number(shipCost)), rate)
   if (!(shipping > 0)) return fail(req, 500, 'Could not work out shipping.')
+  const total = round2(subtotal + shipping)
+  // the total the shopper was shown must be the total they are charged: if prices or the rate moved meanwhile, stop and say so
+  if (Number.isFinite(expectedTotal) && cents(expectedTotal) !== cents(total)) {
+    return json(req, { error: 'Prices changed a moment ago. Please check the new total and press the button again.', code: 'price_changed', total }, 409)
+  }
   const { data: order, error: insErr } = await admin.from('orders').insert({
     user_id: user.id, email: user.email, items: lines, subtotal, shipping_amount: shipping, shipping_method: method,
-    shipping_address: address, total_amount: round2(subtotal + shipping), currency: 'usd', status: 'pending', is_test: !isLiveKey,
+    shipping_address: address, total_amount: total, currency: currency.toLowerCase(), fx_rate: rate, status: 'pending', is_test: !isLiveKey,
   }).select('id').single()
   if (insErr || !order) return fail(req, 500, 'Could not create your order.')
 
@@ -112,8 +135,8 @@ Deno.serve(async (req) => {
       line_items: lines.map((l) => ({
         quantity: l.quantity,
         price_data: {
-          currency: 'usd',
-          unit_amount: Math.round(l.unit_price * 100),
+          currency: currency.toLowerCase(),
+          unit_amount: cents(l.unit_price),
           product_data: {
             name: l.title,
             ...([l.color, l.size].some(Boolean) && { description: [l.color, l.size].filter(Boolean).join(' / ') }),
@@ -125,9 +148,10 @@ Deno.serve(async (req) => {
         shipping_rate_data: {
           type: 'fixed_amount',
           display_name: `${method === 'express' ? 'Express' : 'Standard'} delivery to ${address.country}`,
-          fixed_amount: { amount: Math.round(shipping * 100), currency: 'usd' },
+          fixed_amount: { amount: cents(shipping), currency: currency.toLowerCase() },
         },
       }],
+      custom_text: { submit: { message: holdNote(Number(settings.cancel_window_minutes)) } },
       success_url: `${SITE_URL}#/checkout/success?order=${order.id}`,
       cancel_url: `${SITE_URL}#/checkout`,
       expires_at: Math.floor(Date.now() / 1000) + 60 * 60, // 1 hour

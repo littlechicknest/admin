@@ -17,7 +17,11 @@ Deno.serve(async (req) => {
   try { id = JSON.parse(raw)?.orderId } catch { return reply(400, 'Expected JSON') }
   if (typeof id !== 'string') return reply(200, 'ignored')
 
-  const { data: order } = await admin.from('orders').select('id,status,gelato_order_id,tracking_number').eq('gelato_order_id', id.slice(0, 60)).maybeSingle()
+  const { data: order, error } = await admin.from('orders').select('id,status,gelato_order_id,tracking_number').eq('gelato_order_id', id.slice(0, 60)).maybeSingle()
+  if (error) {
+    console.error('webhook lookup', error.message)
+    return reply(500, 'lookup failed') // let Gelato retry
+  }
   if (!order) return reply(200, 'unknown order')
   try {
     await refreshOrder(order)

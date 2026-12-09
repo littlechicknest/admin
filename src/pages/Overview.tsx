@@ -3,13 +3,13 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Alert, Spinner, useTitle } from '../components/ui'
 import type { Tables } from '../lib/database.types'
-import { formatDate, formatMoney } from '../lib/shop'
+import { formatDate, formatMoney, orderMoney } from '../lib/shop'
 import { supabase } from '../lib/supabase'
 import { StatusBadge } from '../components/orders'
 import { AdminTitle } from './AdminLayout'
 
 type Day = { day: string; revenue: number; orders: number }
-type Recent = Pick<Tables<'orders'>, 'id' | 'created_at' | 'email' | 'total_amount' | 'status'>
+type Recent = Pick<Tables<'orders'>, 'id' | 'created_at' | 'email' | 'total_amount' | 'currency' | 'status'>
 
 const head = { count: 'exact' as const, head: true }
 
@@ -17,27 +17,28 @@ export default function Overview() {
   useTitle('Home')
   const [days, setDays] = useState<Day[] | null>(null)
   const [recent, setRecent] = useState<Recent[]>([])
-  const [counts, setCounts] = useState({ toFulfil: 0, problems: 0, reviews: 0, messages: 0, fresh: 0 })
+  const [counts, setCounts] = useState({ toFulfil: 0, held: 0, problems: 0, reviews: 0, messages: 0, fresh: 0 })
   const [live, setLive] = useState<boolean | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     Promise.all([
       supabase.rpc('admin_daily_sales', { p_days: 30 }),
-      supabase.from('orders').select('id,created_at,email,total_amount,status').neq('status', 'pending').order('created_at', { ascending: false }).limit(6),
+      supabase.from('orders').select('id,created_at,email,total_amount,currency,status').neq('status', 'pending').order('created_at', { ascending: false }).limit(6),
       supabase.from('orders').select('id', head).in('status', ['paid', 'processing', 'printing']),
       supabase.from('orders').select('id', head).not('fulfillment_error', 'is', null).neq('status', 'pending'),
+      supabase.from('orders').select('id', head).eq('status', 'paid').eq('is_test', false).is('gelato_order_id', null),
       supabase.from('reviews').select('id', head).eq('is_approved', false),
       supabase.from('contact_messages').select('id', head).eq('is_read', false),
       supabase.from('products').select('id', head).eq('is_new', true),
       supabase.from('store_settings').select('checkout_mode').eq('id', 1).single(),
-    ]).then(([sales, rec, f, p, r, m, n, s]) => {
+    ]).then(([sales, rec, f, p, h, r, m, n, s]) => {
       setLive(s.data?.checkout_mode === 'live')
-      const err = [sales, rec, f, p, r, m, n].find((x) => x.error)?.error
+      const err = [sales, rec, f, p, h, r, m, n].find((x) => x.error)?.error
       if (err) return setError(err.message)
       setDays((sales.data ?? []).map((d) => ({ ...d, revenue: Number(d.revenue) })))
       setRecent(rec.data ?? [])
-      setCounts({ toFulfil: f.count ?? 0, problems: p.count ?? 0, reviews: r.count ?? 0, messages: m.count ?? 0, fresh: n.count ?? 0 })
+      setCounts({ toFulfil: f.count ?? 0, held: h.count ?? 0, problems: p.count ?? 0, reviews: r.count ?? 0, messages: m.count ?? 0, fresh: n.count ?? 0 })
     })
   }, [])
 
@@ -47,13 +48,14 @@ export default function Overview() {
   const revenue = days.reduce((n, d) => n + d.revenue, 0)
   const orders = days.reduce((n, d) => n + d.orders, 0)
   const tiles = [
-    { label: 'Revenue · 30 days', value: formatMoney(revenue) },
+    { label: 'Revenue · 30 days (USD)', value: formatMoney(revenue) },
     { label: 'Orders · 30 days', value: String(orders) },
     { label: 'Average order', value: formatMoney(orders ? revenue / orders : 0) },
     { label: 'In production', value: String(counts.toFulfil), to: '/orders?status=active' },
   ]
   const todo = [
     counts.problems > 0 && { to: '/orders?status=problem', text: `${counts.problems} order${counts.problems > 1 ? 's' : ''} need attention in Gelato`, urgent: true },
+    counts.held > 0 && { to: '/orders?status=held', text: `${counts.held} paid order${counts.held > 1 ? 's' : ''} waiting to go to Gelato (customers can still cancel until then)` },
     counts.fresh > 0 && { to: '/products', text: `${counts.fresh} new product${counts.fresh > 1 ? 's' : ''} waiting for photos` },
     counts.reviews > 0 && { to: '/reviews', text: `${counts.reviews} review${counts.reviews > 1 ? 's' : ''} waiting for approval` },
     counts.messages > 0 && { to: '/messages', text: `${counts.messages} unread message${counts.messages > 1 ? 's' : ''}` },
@@ -114,7 +116,7 @@ export default function Overview() {
                   <span className="min-w-0 flex-1 truncate text-sm text-muted">{o.email}</span>
                   <span className="text-sm text-muted">{formatDate(o.created_at)}</span>
                   <StatusBadge status={o.status} />
-                  <span className="w-24 text-right font-bold tabular-nums">{formatMoney(o.total_amount)}</span>
+                  <span className="w-24 text-right font-bold tabular-nums">{orderMoney(o.total_amount, o.currency)}</span>
                 </Link>
               </li>
             ))}

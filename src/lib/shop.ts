@@ -18,8 +18,29 @@ export type OrderItem = {
   image: string | null
 }
 
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-export const formatMoney = (n: number | string | null | undefined) => money.format(Number(n ?? 0))
+const FORMATS: Record<string, Intl.NumberFormat> = {
+  USD: new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }),
+  GBP: new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' }),
+  EUR: new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' }),
+}
+/** US dollars: catalog prices and the revenue totals are always in USD. */
+export const formatMoney = (n: number | string | null | undefined) => FORMATS.USD.format(Number(n ?? 0))
+/** An amount stored on an order, in the currency that order was paid in (the database keeps it as "gbp"). */
+export const orderMoney = (n: number | string | null | undefined, currency: string | null | undefined) =>
+  (FORMATS[String(currency ?? 'usd').toUpperCase()] ?? FORMATS.USD).format(Number(n ?? 0))
+
+/** PostgreSQL sends microseconds ("…:11.123456+00:00", or "+00" with a space) and some browsers only read ISO with milliseconds. NaN if unreadable. */
+export const parseTime = (iso: string) => Date.parse(iso.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1').replace(/([+-]\d{2})$/, '$1:00'))
+
+/** "Wed 9 Dec, 4:35 PM GMT": a moment in the viewer's own time zone, with the zone named so nobody has to guess. */
+export const formatMoment = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+
+/** A paid order still waiting to go to Gelato: it has a send time and has not been sent. Returns that time (ms). */
+export const heldUntil = (o: { status: string; is_test: boolean; gelato_order_id: string | null; place_at: string | null }) => {
+  const at = o.status === 'paid' && !o.is_test && !o.gelato_order_id && o.place_at ? parseTime(o.place_at) : NaN
+  return Number.isFinite(at) ? at : null
+}
 
 /** Same formula as public.product_price() in SQL; used only for the admin live preview. */
 export const marginPrice = (base: number, marginPercent: number) =>
@@ -53,7 +74,7 @@ export const asItems = (v: Json): OrderItem[] => (Array.isArray(v) ? (v as unkno
 
 export const STATUS_LABEL: Record<string, string> = {
   pending: 'Awaiting payment',
-  paid: 'Order placed',
+  paid: 'Paid',
   processing: 'Processing',
   printing: 'Printing',
   shipped: 'Shipped',

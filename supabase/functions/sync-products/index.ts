@@ -1,9 +1,13 @@
 // Mirrors the Gelato store into public.products. Called by pg_cron every 5 minutes or by an admin; `{ id }` syncs that one product.
 import { keepPhotos, toProduct, type GelatoImage, type Photo } from '../_shared/catalog.ts'
 import { listProductIds, loadProduct, usdRate } from '../_shared/gelato.ts'
+import { goodRate } from '../_shared/money.ts'
 import { admin, cors, fail, isCronOrAdmin, json } from '../_shared/util.ts'
 
 const bucket = admin.storage.from('product-images')
+
+/** A rate that fails before anyone awaits it must not count as an unhandled rejection (it is read, and its failure handled, at the end). */
+const quiet = <T,>(p: Promise<T>) => { p.catch(() => {}); return p }
 
 /** Gelato's image links expire after 24h, so each picture is copied once into our bucket, named by its content. */
 async function keepImage(img: GelatoImage): Promise<string> {
@@ -29,17 +33,46 @@ Deno.serve(async (req) => {
     if (error) throw error
     const ids = only ? (rows ?? []).filter((r) => r.id === only).map((r) => r.external_product_id as string) : await listProductIds()
     const known = new Map((rows ?? []).map((r) => [r.external_product_id, r]))
-    let rate: Promise<number> | undefined
-    let gbp: Promise<number> | undefined // USD per GBP, for the shop's currency switch
+    // USD per 1 unit of a currency. Every product's prices, and the GBP / EUR rates the shop converts with (shoppers are charged in
+    // the currency they are shown), come from ONE reference product: the first, by id, that is for sale. Taking whichever product
+    // answered first made the rate jump by about 1% from one sync to the next, and with it every US price.
+    const rates = new Map<string, Promise<number>>()
+    let refUid: string | undefined
+    const rateOf = (currency: string, uid: string) => {
+      let r = rates.get(currency)
+      if (!r) rates.set(currency, (r = quiet(usdRate(refUid ?? uid, currency))))
+      return r
+    }
+    const forSale = (v: { isHidden: boolean; isDeprecated: boolean; cost: number }) => !v.isHidden && !v.isDeprecated && v.cost > 0
+    if (only) {
+      // one product: use the rates the last full sync stored, so a single sync never moves them
+      const { data: s } = await admin.from('store_settings').select('usd_rates').eq('id', 1).single()
+      for (const [c, r] of Object.entries((s?.usd_rates ?? {}) as Record<string, unknown>)) if (goodRate(r)) rates.set(c, Promise.resolve(r))
+    } else {
+      for (const id of [...ids].sort().slice(0, 4)) {
+        try {
+          const v = (await loadProduct(id))[1].find(forSale)
+          if (v) { refUid = v.productUid; break }
+        } catch { /* try the next one */ }
+      }
+    }
     let ok = 0
     const failed: string[] = []
 
     const syncOne = async (id: string) => {
       const [p, variants] = await loadProduct(id)
-      if (!variants.length) return
-      rate ??= usdRate(variants[0].productUid, variants[0].currency)
-      gbp ??= variants[0].currency === 'GBP' ? rate : usdRate(variants[0].productUid, 'GBP')
       const row = known.get(id)
+      // nothing left to sell (all colours/sizes hidden or discontinued in Gelato): hide it rather than keep selling it
+      if (!variants.some((v) => !v.isHidden && !v.isDeprecated && v.cost > 0)) {
+        if (row?.is_active) {
+          const { error } = await admin.from('products').update({ is_active: false }).eq('id', row.id)
+          if (error) throw error
+        }
+        return
+      }
+      const { productUid, currency } = variants[0]
+      const rate = rateOf(currency, productUid)
+      rateOf('GBP', productUid); rateOf('EUR', productUid) // started now, read at the end
       const urls = { ...(row?.gelato_images as Record<string, string> | undefined) }
       for (const img of p.productImages) urls[img.id] ??= await keepImage(img)
       const product = toProduct(p, variants, urls, await rate)
@@ -60,9 +93,16 @@ Deno.serve(async (req) => {
       })))
     }
 
-    // same rate the prices were converted with, so a GBP price shows back exactly as set in Gelato
-    const usd_rates = gbp && { GBP: await gbp.catch(() => 0) }
-    if (usd_rates?.GBP) await admin.from('store_settings').update({ usd_rates }).eq('id', 1)
+    // same rate the prices were converted with, so a GBP price shows back exactly as set in Gelato.
+    // A currency whose rate could not be read this time keeps its last known rate instead of disappearing.
+    const read = async (c: 'GBP' | 'EUR') => (await rates.get(c)?.catch((e) => { console.error(c, 'rate', e instanceof Error ? e.message : e); return 0 })) ?? 0
+    const fresh = { GBP: await read('GBP'), EUR: await read('EUR') }
+    const got = Object.fromEntries(Object.entries(fresh).filter(([, r]) => r > 0))
+    if (!only && Object.keys(got).length) { // a single-product sync only reads the stored rates
+      const { data: s } = await admin.from('store_settings').select('usd_rates').eq('id', 1).single()
+      const { error: rateErr } = await admin.from('store_settings').update({ usd_rates: { ...(s?.usd_rates ?? {}), ...got } }).eq('id', 1)
+      if (rateErr) throw rateErr
+    }
 
     if (only) return json(req, { message: `Synced ${ok} of ${ids.length} Gelato products.` })
 

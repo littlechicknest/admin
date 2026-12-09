@@ -20,10 +20,10 @@ export type Database = {
         author_id: string | null; body: string; created_at: string; id: string; order_id: string
       }, 'body' | 'order_id'>
       orders: Table<{
-        created_at: string; currency: string; email: string | null; fulfillment_error: string | null
-        fulfillment_status: string | null; id: string; gelato_order_id: string | null; items: Json
-        is_test: boolean; shipping_address: Json | null; shipping_amount: number; shipping_method: string; status: string
-        stripe_payment_intent_id: string | null; stripe_session_id: string | null; subtotal: number
+        cancelled_at: string | null; created_at: string; currency: string; email: string | null; fulfillment_error: string | null
+        fulfillment_status: string | null; fx_rate: number; id: string; gelato_order_id: string | null; items: Json
+        is_test: boolean; paid_at: string | null; place_at: string | null; shipping_address: Json | null; shipping_amount: number; shipping_method: string; status: string
+        stripe_payment_intent_id: string | null; stripe_refund_id: string | null; stripe_session_id: string | null; subtotal: number
         total_amount: number; tracking_number: string | null; updated_at: string; user_id: string | null
       }, 'items' | 'total_amount'>
       products: Table<{
@@ -40,13 +40,14 @@ export type Database = {
         product_id: string; rating: number; user_id: string
       }, 'product_id' | 'rating'>
       store_settings: Table<{
-        checkout_mode: string; express_shipping: number; free_shipping_over: number; global_margin_percent: number; id: number
+        cancel_window_minutes: number; checkout_mode: string; express_shipping: number; free_shipping_over: number; global_margin_percent: number; id: number
         last_api_sync: string | null; last_product_sync: string | null; shipping_flat: number; shipping_zones: Json; show_unisex: boolean; site_images: Json; updated_at: string; usd_rates: Json
       }, never>
     }
     Views: { [_ in never]: never }
     Functions: {
       admin_webhook_token: { Args: never; Returns: string }
+      server_time: { Args: never; Returns: string }
       admin_daily_sales: { Args: { p_days?: number }; Returns: { day: string; orders: number; revenue: number }[] }
       product_reviews: {
         Args: { p_product_id: string }
