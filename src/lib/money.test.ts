@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { cents, convert, goodRate, isCurrency, round2 } from '../../supabase/functions/_shared/money'
-import { formatLeft } from './serverTime'
-import { formatMoney, heldUntil, orderMoney, parseTime } from './shop'
+import { formatLeft, formatMoney, heldUntil, orderMoney, parseTime } from './shop'
 
 // The same vectors are in the shop repo (src/lib/currency.test.ts): the browser and this checkout code must agree to the cent,
 // or a customer would be charged something other than the total they were shown.

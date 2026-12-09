@@ -32,6 +32,14 @@ export const orderMoney = (n: number | string | null | undefined, currency: stri
 /** PostgreSQL sends microseconds ("…:11.123456+00:00", or "+00" with a space) and some browsers only read ISO with milliseconds. NaN if unreadable. */
 export const parseTime = (iso: string) => Date.parse(iso.replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1').replace(/([+-]\d{2})$/, '$1:00'))
 
+/** 6125000 -> "1h 42m 05s", 125000 -> "2m 05s", 9000 -> "9s" (never shows 0s while there is still time) */
+export function formatLeft(ms: number): string {
+  const s = Math.max(0, Math.ceil(ms / 1000))
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60
+  const two = (n: number) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}h ${two(m)}m ${two(r)}s` : m > 0 ? `${m}m ${two(r)}s` : `${r}s`
+}
+
 /** "Wed 9 Dec, 4:35 PM GMT": a moment in the viewer's own time zone, with the zone named so nobody has to guess. */
 export const formatMoment = (ms: number) =>
   new Date(ms).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })

@@ -34,11 +34,3 @@ export function useServerNow(everyMs = 1000): number | null {
   }, [everyMs])
   return now
 }
-
-/** 6125000 -> "1h 42m 05s", 125000 -> "2m 05s", 9000 -> "9s" */
-export function formatLeft(ms: number): string {
-  const s = Math.max(0, Math.ceil(ms / 1000))
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60
-  const two = (n: number) => String(n).padStart(2, '0')
-  return h > 0 ? `${h}h ${two(m)}m ${two(r)}s` : m > 0 ? `${m}m ${two(r)}s` : `${r}s`
-}
