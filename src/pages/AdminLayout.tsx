@@ -8,6 +8,20 @@ import { supabase } from '../lib/supabase'
 
 export const Logo = ({ className }: { className: string }) => <img src={`${import.meta.env.BASE_URL}img/logo.png`} alt="Little Chick Nest" width={480} height={390} className={`${className} w-auto`} />
 
+/** Website admin (littlechicknest.com: hens, cams, members). Same sign-in, so switching needs no second log in. */
+const LCN_ADMIN = 'https://littlechicknest.github.io/main-admin/'
+
+/** Two-way switch between the website admin (LCN) and this shop admin. */
+export function AdminSwitch() {
+  const seg = 'flex-1 rounded-full px-3 py-1.5 text-center text-sm font-bold transition-colors'
+  return (
+    <div role="group" aria-label="Which admin" className="mx-5 mb-3 flex rounded-full border border-line bg-cream-2 p-1">
+      <a href={LCN_ADMIN} className={`${seg} text-ink/70 hover:text-olive`}>LCN website</a>
+      <span aria-current="page" className={`${seg} bg-orange text-white shadow-sm`}>Shop</span>
+    </div>
+  )
+}
+
 type Badge = 'orders' | 'products' | 'reviews' | 'messages'
 const NAV: { to: string; label: string; icon: typeof Home; end?: boolean; badge?: Badge; hint: string }[] = [
   { to: '/', label: 'Home', icon: Home, end: true, hint: 'Sales and what needs doing' },
@@ -70,6 +84,7 @@ export default function AdminLayout() {
         <div className="leading-tight"><p className="font-display text-base font-bold text-olive">Little Chick Nest</p><p className="text-xs text-muted">Shop admin</p></div>
         <button type="button" onClick={() => setOpen(false)} className="ml-auto rounded-lg p-2 hover:bg-cream-2 lg:hidden" aria-label="Close menu"><X className="size-5" aria-hidden /></button>
       </div>
+      <AdminSwitch />
       <nav aria-label="Admin" className="flex-1 space-y-1 overflow-y-auto px-3 py-2">
         {NAV.map(({ to, label, icon: Icon, end, badge, hint }) => {
           const n = badge ? badges[badge] ?? 0 : 0
