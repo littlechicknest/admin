@@ -3,20 +3,17 @@ import { ExternalLink, Home, Images, LogOut, Menu, MessageSquareText, Package, S
 import { NavLink, Outlet, useLocation } from 'react-router'
 import { useAuth } from '../context/auth'
 import { optimiseAll } from '../lib/optimize'
-import { SHOP_URL } from '../lib/shop'
+import { SHOP_URL, WEBSITE_ADMIN } from '../lib/shop'
 import { supabase } from '../lib/supabase'
 
 export const Logo = ({ className }: { className: string }) => <img src={`${import.meta.env.BASE_URL}img/logo.png`} alt="Little Chick Nest" width={480} height={390} className={`${className} w-auto`} />
 
-/** Website admin (littlechicknest.com: hens, cams, members). Same sign-in, so switching needs no second log in. */
-const LCN_ADMIN = 'https://littlechicknest.github.io/main-admin/'
-
-/** Two-way switch between the website admin (LCN) and this shop admin. */
+/** Two-way switch between the website admin (hens, cams, members) and this shop admin. Same sign-in, so no second log in. */
 export function AdminSwitch() {
   const seg = 'flex-1 rounded-full px-3 py-1.5 text-center text-sm font-bold transition-colors'
   return (
     <div role="group" aria-label="Which admin" className="mx-5 mb-3 flex rounded-full border border-line bg-cream-2 p-1">
-      <a href={LCN_ADMIN} className={`${seg} text-ink/70 hover:text-olive`}>LCN website</a>
+      <a href={WEBSITE_ADMIN} className={`${seg} text-ink/70 hover:text-olive`}>LCN website</a>
       <span aria-current="page" className={`${seg} bg-orange text-white shadow-sm`}>Shop</span>
     </div>
   )
