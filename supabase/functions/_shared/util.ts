@@ -2,8 +2,18 @@ import { createClient, type SupabaseClient, type User } from 'jsr:@supabase/supa
 
 export const SITE_URL = (Deno.env.get('SITE_URL') ?? 'https://littlechicknest.github.io/littlechicknest/').replace(/\/?$/, '/')
 
+/** Every address the shop is served from. */
+const SHOPS: Record<string, string> = {
+  'https://littlechicknest.com': 'https://littlechicknest.com/shop/',
+  'https://www.littlechicknest.com': 'https://www.littlechicknest.com/shop/',
+  'https://littlechicknest.github.io': 'https://littlechicknest.github.io/littlechicknest/',
+}
+/** Where Stripe sends the shopper back to: the address they are shopping on, because their sign-in is kept there. */
+export const shopUrl = (req: Request) => SHOPS[req.headers.get('Origin') ?? ''] ?? SITE_URL
+
 const ALLOWED_ORIGINS = new Set([
   new URL(SITE_URL).origin,
+  ...Object.keys(SHOPS),
   'http://localhost:5173',
   'http://localhost:4173',
   ...(Deno.env.get('EXTRA_ALLOWED_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean),

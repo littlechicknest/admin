@@ -58,7 +58,8 @@ To change the Gelato key in Vault: `select vault.update_secret(id, 'NEW_KEY') fr
 
 ### 3. Auth (Supabase → Authentication)
 - **URL Configuration → Site URL:** `https://littlechicknest.github.io/littlechicknest/`
-- **Redirect URLs:** add the URL above, `https://littlechicknest.github.io/admin/` and `http://localhost:5173/littlechicknest/`
+- **Redirect URLs:** add the URL above, `https://littlechicknest.com/**`, `https://littlechicknest.github.io/**` and `http://localhost:5173/littlechicknest/`
+- After the move to the domain, change **Site URL** to `https://littlechicknest.com/`
 - **Providers → Google:** enable it and paste the OAuth Client ID and Secret from Google Cloud Console (logged in as info.littlechicknest@gmail.com). In Google Cloud, the authorised redirect URI is `https://groyltayfbxzsalzvsai.supabase.co/auth/v1/callback`. The "Continue with Google" button works as soon as this is on.
 
 ### 4. Gelato webhook (optional; the 15-minute sync already covers this)
@@ -71,7 +72,10 @@ update public.profiles set role = 'admin' where email = 'info.littlechicknest@gm
 ```
 Then sign in at https://littlechicknest.github.io/admin/.
 
-### 6. GitHub Pages
+### 6. On littlechicknest.com
+The shop is served at `/shop/`, this admin at `/panel-admin/shop/` and the website admin at `/panel-admin/`. Build with `VITE_BASE_PATH=/panel-admin/shop/ npm run build` and upload `dist/`. Links follow the address the admin is opened on.
+
+### 7. GitHub Pages
 Both repos: **Settings → Pages → Source: GitHub Actions**. Every push to `main` tests, builds and deploys. The shop reads its Supabase values from repository secrets, this repo from repository variables.
 
 ## Products & pricing
