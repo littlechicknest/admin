@@ -4,7 +4,7 @@
 import { isOutOfStock, type Sku } from '../_shared/gelato.ts'
 import { cents, convert, goodRate, isCurrency, round2 } from '../_shared/money.ts'
 import { isLiveKey, stripe, STRIPE_KEY, webhookSecret } from '../_shared/stripe.ts'
-import { admin, cors, fail, getUser, json, SITE_URL, skuPrice } from '../_shared/util.ts'
+import { admin, cors, fail, getUser, json, shopUrl, skuPrice } from '../_shared/util.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // shortcut: fixed list of destinations; extend when Gelato shipping to more countries is confirmed
@@ -43,8 +43,8 @@ function parseAddress(body: unknown): Address | null {
 function holdNote(minutes: number): string {
   const wait = minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? '' : 's'}` : `${minutes} minutes`
   return minutes > 0
-    ? `You can cancel this order for a full refund from your account for ${wait} after paying. After that it is sent to Gelato, our print and delivery partner, who print and ship it.`
-    : 'Your order is sent to Gelato, our print and delivery partner, who print and ship it.'
+    ? `You can cancel this order for a full refund from your account for ${wait} after paying. After that we start making it.`
+    : 'Your order is made just for you and shipped with tracking.'
 }
 
 Deno.serve(async (req) => {
@@ -152,8 +152,8 @@ Deno.serve(async (req) => {
         },
       }],
       custom_text: { submit: { message: holdNote(Number(settings.cancel_window_minutes)) } },
-      success_url: `${SITE_URL}#/checkout/success?order=${order.id}`,
-      cancel_url: `${SITE_URL}#/checkout`,
+      success_url: `${shopUrl(req)}#/checkout/success?order=${order.id}`,
+      cancel_url: `${shopUrl(req)}#/checkout`,
       expires_at: Math.floor(Date.now() / 1000) + 60 * 60, // 1 hour
     }, { idempotencyKey: `checkout-${order.id}` })
 

@@ -1,6 +1,9 @@
 import type { Json } from './database.types'
 
-export const SHOP_URL = 'https://littlechicknest.github.io/littlechicknest/'
+const ON_DOMAIN = typeof location !== 'undefined' && /(^|\.)littlechicknest\.com$/.test(location.hostname)
+/** On littlechicknest.com the links stay on the domain; until the move, the GitHub copy links to the GitHub copies. */
+export const SHOP_URL = ON_DOMAIN ? 'https://littlechicknest.com/shop/' : 'https://littlechicknest.github.io/littlechicknest/'
+export const WEBSITE_ADMIN = ON_DOMAIN ? '/panel-admin/' : 'https://littlechicknest.github.io/main-admin/'
 
 export const CATEGORIES = ['Men', 'Women', 'Kids', 'Accessories'] as const
 /** Every category a product can be in (the database allows exactly these). Unisex shows under both Men and Women. */

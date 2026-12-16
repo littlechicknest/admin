@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
     if (!o || o.user_id !== user.id) return fail(req, 404, 'We could not find that order.')
     if (o.status === 'cancelled' || o.status === 'refunded') return json(req, { ok: true, already: true })
     return fail(req, 409, o.gelato_order_id || o.status !== 'paid'
-      ? 'This order is already with Gelato for printing, so it can no longer be cancelled. Please contact us if you need help.'
+      ? 'This order is already being made, so it can no longer be cancelled. Please contact us if you need help.'
       : 'The cancel window for this order has ended, so it can no longer be cancelled. Please contact us if you need help.')
   }
 
